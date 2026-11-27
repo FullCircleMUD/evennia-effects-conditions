@@ -18,6 +18,7 @@ from evennia_effects_conditions.config import (
     EXTEND,
     ON_ACTIVE_CHOICES,
     REFUSE,
+    REPLACE,
     RESET,
     TIMER_SCRIPT_PREFIX,
     UNSET,
@@ -382,7 +383,7 @@ class EffectsMixin(ConditionsMixin):
             if on_active == REFUSE:
                 return False
             return self._readjust_effect(
-                key_str, standing, duration, on_active, max_duration, extras
+                key_str, standing, duration, on_active, max_duration, extras, effects
             )
 
         # A new application only — an active record never reaches here. A
@@ -455,22 +456,29 @@ class EffectsMixin(ConditionsMixin):
         return True
 
     def _readjust_effect(self, key, record, duration, on_active,
-                         max_duration, extras):
-        """Reset or extend a record that is already active. Always True.
+                         max_duration, extras, effects):
+        """Reset, extend or replace a record that is already active. True
+        unless the consumer's hook raises.
 
         Not an apply — the effect never stopped. No start messages, no
         ``on_apply``, and the condition ref stays where it is because it was
-        never released. Only the clock moves, and ``extras`` merge so a
-        stronger source updates the DC or the damage it set.
+        never released. The clock moves, and ``extras`` merge so a stronger
+        source updates the DC or the damage it set.
+
+        REPLACE is RESET that also swaps the record's payloads for
+        ``effects``. The payloads changed, so ``at_effects_changed()`` runs
+        when either side carries one, and a raising hook puts the record
+        back as it was before the timer is touched.
 
         Against a permanent record, whose remaining duration is ``None``:
-        RESET gives it the applied duration, and EXTEND leaves it permanent,
-        there being nothing to add to. Applying ``duration=None`` with RESET
-        makes a timed record permanent and stops its timer.
+        RESET and REPLACE give it the applied duration, and EXTEND leaves it
+        permanent, there being nothing to add to. Applying ``duration=None``
+        with RESET or REPLACE makes a timed record permanent and stops its
+        timer.
         """
         remaining = record.get("duration")
 
-        if on_active == RESET:
+        if on_active in (RESET, REPLACE):
             new_duration = duration
         elif remaining is None or duration is None:
             # Nothing to add to, or nothing to add.
@@ -487,10 +495,23 @@ class EffectsMixin(ConditionsMixin):
                 **dict(record.get("extras") or {}),
                 **dict(extras),
             }
+        if on_active == REPLACE:
+            updated["effects"] = list(effects) if effects else []
 
         records = dict(self.active_effects)
         records[key] = updated
         self.active_effects = records
+
+        if on_active == REPLACE and (record.get("effects") or updated["effects"]):
+            try:
+                self.at_effects_changed()
+            except Exception:
+                # The consumer's hook is their bug and propagates untouched;
+                # the library's job is only to not be left half-replaced.
+                records = dict(self.active_effects)
+                records[key] = record
+                self.active_effects = records
+                raise
 
         # The record's duration and its timer's interval are one fact; a
         # reschedule that misses leaves get_effect_remaining_seconds()

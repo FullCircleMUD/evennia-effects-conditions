@@ -277,6 +277,14 @@ not fire, and the condition ref is left alone — it was never released. Only th
 `extras` merge so a stronger source updates the DC or the damage it set. Both return True, which a
 caller cannot tell from a fresh apply.
 
+**`"replace"` is reset with new payloads**, for an effect whose strength changes while it runs. The
+clock is reset as reset does, and the record's payloads become the `effects` passed — whatever was
+stored is dropped, and `effects=None` leaves none. What the new payloads should be is the caller's to
+work out: the library swaps in what it is handed and never reads a value, so an effect that grows is
+one whose caller adds to the old payload before passing it. In everything else it is reset — not an
+apply, silent, the condition ref untouched, `extras` merging. Because the payloads change,
+`at_effects_changed()` runs as it does on apply, and a raising hook unwinds the replace.
+
 | ID | Case | Test function |
 |---|---|---|
 | EF-01 | Apply records the effect — active, record readable with the documented fields, member and raw string interchangeable | `test_ef_01_apply_records_the_effect_with_the_documented_fields` |
@@ -300,19 +308,22 @@ caller cannot tell from a fresh apply.
 | EF-19 | `active_effects` is a persisted Attribute on the holder — it survives a fresh load | `test_ef_19_the_record_store_is_a_persisted_attribute` |
 | EF-20 | `on_active="reset"` on an active record replaces the remaining duration with the one applied, and returns True | `test_ef_20_reset_replaces_the_remaining_duration` |
 | EF-21 | `on_active="extend"` on an active record adds the applied duration to what remains, and returns True | `test_ef_21_extend_adds_to_what_remains` |
-| EF-22 | `on_active="extend"` with `max_duration` clips the total at the ceiling; reset ignores `max_duration` | `test_ef_22_max_duration_clips_extend_and_reset_ignores_it` |
-| EF-23 | Reset and extend deliver no start messages and do not fire `on_apply` — the effect never stopped | `test_ef_23_readjusting_is_silent_and_does_not_fire_on_apply` |
-| EF-24 | Reset and extend leave the condition ref where it was: no second ref, and the condition stays active | `test_ef_24_readjusting_leaves_the_condition_ref_alone` |
-| EF-25 | Per-application `extras` merge into the standing record on reset and extend, so a stronger source updates what it set | `test_ef_25_extras_merge_into_the_standing_record` |
-| EF-26 | Reset and extend on a wall-clock record reschedule its timer, and `get_effect_remaining_seconds()` agrees with the new duration afterwards | `test_ef_26_readjusting_reschedules_the_wall_clock_timer` |
-| EF-27 | Reset and extend on an inactive effect apply normally — a full apply with messages and `on_apply` | `test_ef_27_readjusting_an_inactive_effect_is_a_normal_apply` |
-| EF-28 | An `on_active` value that is none of the three is refused with `ValueError`, whether or not the effect is active | `test_ef_28_an_unknown_on_active_is_refused` |
-| EF-29 | Against a permanent record: reset gives it the applied duration, extend leaves it permanent; applying `duration=None` with reset makes a timed record permanent and stops its timer | `test_ef_29_readjusting_against_a_permanent_record` |
+| EF-22 | `on_active="extend"` with `max_duration` clips the total at the ceiling; reset and replace ignore `max_duration` | `test_ef_22_max_duration_clips_extend_and_reset_ignores_it` |
+| EF-23 | Reset, extend and replace deliver no start messages and do not fire `on_apply` — the effect never stopped | `test_ef_23_readjusting_is_silent_and_does_not_fire_on_apply` |
+| EF-24 | Reset, extend and replace leave the condition ref where it was: no second ref, and the condition stays active | `test_ef_24_readjusting_leaves_the_condition_ref_alone` |
+| EF-25 | Per-application `extras` merge into the standing record on reset, extend and replace, so a stronger source updates what it set | `test_ef_25_extras_merge_into_the_standing_record` |
+| EF-26 | Reset, extend and replace on a wall-clock record reschedule its timer, and `get_effect_remaining_seconds()` agrees with the new duration afterwards | `test_ef_26_readjusting_reschedules_the_wall_clock_timer` |
+| EF-27 | Reset, extend and replace on an inactive effect apply normally — a full apply with messages and `on_apply` | `test_ef_27_readjusting_an_inactive_effect_is_a_normal_apply` |
+| EF-28 | An `on_active` value that is none of the four is refused with `ValueError`, whether or not the effect is active | `test_ef_28_an_unknown_on_active_is_refused` |
+| EF-29 | Against a permanent record: reset and replace give it the applied duration, extend leaves it permanent; applying `duration=None` with reset or replace makes a timed record permanent and stops its timer | `test_ef_29_readjusting_against_a_permanent_record` |
 | EF-30 | `on_pre_apply_new(target, source, duration)` runs before a new application is recorded, with the passed source and duration | `test_ef_30_pre_apply_new_runs_first_with_source_and_duration` |
 | EF-31 | A truthy answer refuses the application: no record, no condition ref, no `at_effects_changed()`, no messages, no lifecycle start, no `on_apply`, and the call returns False | `test_ef_31_a_truthy_answer_refuses_the_application` |
 | EF-32 | A falsy answer, `None` included, lets the application go ahead as normal | `test_ef_32_a_falsy_answer_lets_the_application_go_ahead` |
-| EF-33 | It does not run when the effect is already active — not on a refused second apply, not on reset, not on extend | `test_ef_33_it_does_not_run_when_the_effect_is_active` |
-| EF-34 | It runs for reset and extend against an inactive effect, which are new applications (EF-27) | `test_ef_34_it_runs_for_readjusting_an_inactive_effect` |
+| EF-33 | It does not run when the effect is already active — not on a refused second apply, not on reset, extend or replace | `test_ef_33_it_does_not_run_when_the_effect_is_active` |
+| EF-34 | It runs for reset, extend and replace against an inactive effect, which are new applications (EF-27) | `test_ef_34_it_runs_for_readjusting_an_inactive_effect` |
+| EF-42 | `on_active="replace"` on an active record resets the remaining duration to the one applied, swaps the record's payloads for the `effects` passed — `None` leaving none — and returns True | `test_ef_42_replace_resets_the_clock_and_swaps_the_payloads` |
+| EF-43 | Replace runs `at_effects_changed()` when the old record or the new one carries a payload, at a moment the new payloads are readable; reset and extend never run it | `test_ef_43_replace_runs_the_hook_when_a_payload_is_involved` |
+| EF-44 | A raising `at_effects_changed()` unwinds the replace — the record's payloads, duration and extras are as they were, its timer unmoved — and the exception propagates untouched | `test_ef_44_a_raising_hook_unwinds_the_replace` |
 
 **`on_pre_apply_new` judges new applications only.** A consumer whose effect must not take hold in
 some state — invisibility on someone mid-fight — refuses it here, before anything is recorded, and

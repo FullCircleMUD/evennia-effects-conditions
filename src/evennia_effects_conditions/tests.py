@@ -1271,11 +1271,16 @@ class EffectsMixinCoreTests(DjangoTestCase):
         )
         self.assertEqual(self.holder.get_named_effect("stunned")["duration"], 15)
 
-        # Reset is bounded by what it applies, so the ceiling means nothing.
-        self.holder.apply_named_effect(
-            effects.STUNNED, duration=30, on_active="reset", max_duration=15
-        )
-        self.assertEqual(self.holder.get_named_effect("stunned")["duration"], 30)
+        # Reset and replace are bounded by what they apply, so the ceiling
+        # means nothing.
+        for mode, duration in (("reset", 30), ("replace", 40)):
+            with self.subTest(mode=mode):
+                self.holder.apply_named_effect(
+                    effects.STUNNED, duration=duration, on_active=mode, max_duration=15
+                )
+                self.assertEqual(
+                    self.holder.get_named_effect("stunned")["duration"], duration
+                )
 
     def test_ef_23_readjusting_is_silent_and_does_not_fire_on_apply(self):
         """EF-23"""
@@ -1286,7 +1291,7 @@ class EffectsMixinCoreTests(DjangoTestCase):
         self.holder.received.clear()
         CALLBACK_LOG.clear()
 
-        for mode in ("reset", "extend"):
+        for mode in ("reset", "extend", "replace"):
             self.holder.apply_named_effect(
                 effects.CALLBACKED, duration=5, on_active=mode
             )
@@ -1307,6 +1312,9 @@ class EffectsMixinCoreTests(DjangoTestCase):
         self.holder.apply_named_effect(
             effects.BLESSED, duration=5, on_active="extend"
         )
+        self.holder.apply_named_effect(
+            effects.BLESSED, duration=5, on_active="replace"
+        )
         self.assertEqual(self.holder.get_condition_count("glowing"), 1)
         self.assertTrue(self.holder.has_condition("glowing"))
 
@@ -1325,31 +1333,46 @@ class EffectsMixinCoreTests(DjangoTestCase):
         # The spec's own extras survive — a merge, not a replacement.
         self.assertEqual(extras["save_dc"], 12)
 
+        self.holder.apply_named_effect(
+            effects.TRAPPED, duration=5, on_active="replace",
+            extras={"damage": 6},
+        )
+        extras = self.holder.get_named_effect("trapped")["extras"]
+        self.assertEqual(extras["damage"], 6)
+        self.assertEqual(extras["save_dc"], 12)
+
     def test_ef_26_readjusting_reschedules_the_wall_clock_timer(self):
         """EF-26"""
         effects = self._effects()
-        self.holder.apply_named_effect(effects.INVISIBLE, duration=60)
-        self.holder.apply_named_effect(
-            effects.INVISIBLE, duration=300, on_active="reset"
-        )
-        self.assertEqual(
-            self.holder.get_named_effect("invisible")["duration"], 300
-        )
-        remaining = self.holder.get_effect_remaining_seconds("invisible")
-        self.assertIsNotNone(remaining)
-        self.assertLessEqual(remaining, 300)
-        self.assertGreater(remaining, 60)
+        for mode in ("reset", "replace"):
+            with self.subTest(mode=mode):
+                self.holder.apply_named_effect(effects.INVISIBLE, duration=60)
+                self.holder.apply_named_effect(
+                    effects.INVISIBLE, duration=300, on_active=mode
+                )
+                self.assertEqual(
+                    self.holder.get_named_effect("invisible")["duration"], 300
+                )
+                remaining = self.holder.get_effect_remaining_seconds("invisible")
+                self.assertIsNotNone(remaining)
+                self.assertLessEqual(remaining, 300)
+                self.assertGreater(remaining, 60)
+                self.holder.remove_named_effect("invisible")
 
     def test_ef_27_readjusting_an_inactive_effect_is_a_normal_apply(self):
         """EF-27"""
         effects = self._effects()
-        applied = self.holder.apply_named_effect(
-            effects.BLESSED, duration=5, on_active="reset"
-        )
-        self.assertTrue(applied)
-        self.assertTrue(self.holder.has_effect("blessed"))
-        self.assertIn("You are blessed!", self.holder.received)
-        self.assertEqual(self.holder.get_condition_count("glowing"), 1)
+        for mode in ("reset", "replace"):
+            with self.subTest(mode=mode):
+                self.holder.received.clear()
+                applied = self.holder.apply_named_effect(
+                    effects.BLESSED, duration=5, on_active=mode
+                )
+                self.assertTrue(applied)
+                self.assertTrue(self.holder.has_effect("blessed"))
+                self.assertIn("You are blessed!", self.holder.received)
+                self.assertEqual(self.holder.get_condition_count("glowing"), 1)
+                self.holder.remove_named_effect("blessed")
 
     def test_ef_28_an_unknown_on_active_is_refused(self):
         """EF-28"""
@@ -1377,17 +1400,25 @@ class EffectsMixinCoreTests(DjangoTestCase):
             effects.STUNNED, duration=8, on_active="reset"
         )
         self.assertEqual(self.holder.get_named_effect("stunned")["duration"], 8)
-
-        # Resetting a timed wall-clock record to None makes it permanent and
-        # stops its timer.
-        self.holder.apply_named_effect(effects.INVISIBLE, duration=60)
+        self.holder.apply_named_effect(effects.STUNNED, duration=None, on_active="reset")
         self.holder.apply_named_effect(
-            effects.INVISIBLE, duration=None, on_active="reset"
+            effects.STUNNED, duration=9, on_active="replace"
         )
-        self.assertIsNone(self.holder.get_named_effect("invisible")["duration"])
-        self.assertIsNone(
-            self.holder.get_effect_remaining_seconds("invisible")
-        )
+        self.assertEqual(self.holder.get_named_effect("stunned")["duration"], 9)
+
+        # Resetting or replacing a timed wall-clock record to None makes it
+        # permanent and stops its timer.
+        for mode in ("reset", "replace"):
+            with self.subTest(mode=mode):
+                self.holder.apply_named_effect(effects.INVISIBLE, duration=60)
+                self.holder.apply_named_effect(
+                    effects.INVISIBLE, duration=None, on_active=mode
+                )
+                self.assertIsNone(self.holder.get_named_effect("invisible")["duration"])
+                self.assertIsNone(
+                    self.holder.get_effect_remaining_seconds("invisible")
+                )
+                self.holder.remove_named_effect("invisible")
 
     # ── on_pre_apply_new: judging a new application ────────────────── #
 
@@ -1456,7 +1487,7 @@ class EffectsMixinCoreTests(DjangoTestCase):
         self.holder.apply_named_effect("gated", duration=30)
         CALLBACK_LOG.clear()
 
-        for mode in ("refuse", "reset", "extend"):
+        for mode in ("refuse", "reset", "extend", "replace"):
             with self.subTest(mode=mode):
                 self.holder.apply_named_effect(
                     "gated", duration=30, on_active=mode
@@ -1467,7 +1498,7 @@ class EffectsMixinCoreTests(DjangoTestCase):
         """EF-34"""
         from tests.spec_stubs import CALLBACK_LOG
 
-        for mode in ("reset", "extend"):
+        for mode in ("reset", "extend", "replace"):
             with self.subTest(mode=mode):
                 CALLBACK_LOG.clear()
                 self.holder.apply_named_effect(
@@ -1475,6 +1506,86 @@ class EffectsMixinCoreTests(DjangoTestCase):
                 )
                 self.assertEqual(len(self._pre_apply_calls()), 1)
                 self.holder.remove_named_effect("gated")
+
+    # ── replace: a readjustment with new payloads ──────────────────── #
+
+    def test_ef_42_replace_resets_the_clock_and_swaps_the_payloads(self):
+        """EF-42"""
+        effects = self._effects()
+        self.holder.apply_named_effect(
+            effects.STUNNED, duration=10, effects=[{"type": "size_shift", "value": 1}]
+        )
+        self.holder.advance_effects("combat_rounds")
+
+        applied = self.holder.apply_named_effect(
+            effects.STUNNED, duration=10, on_active="replace",
+            effects=[{"type": "size_shift", "value": 3}],
+        )
+        self.assertTrue(applied)
+        record = self.holder.get_named_effect("stunned")
+        self.assertEqual(record["duration"], 10)
+        self.assertEqual(record["effects"], [{"type": "size_shift", "value": 3}])
+
+        self.holder.apply_named_effect(
+            effects.STUNNED, duration=10, on_active="replace", effects=None
+        )
+        self.assertEqual(self.holder.get_named_effect("stunned")["effects"], [])
+
+    def test_ef_43_replace_runs_the_hook_when_a_payload_is_involved(self):
+        """EF-43"""
+        effects = self._effects()
+        self.holder.apply_named_effect(effects.STUNNED, duration=10)
+        self.holder.hook_calls.clear()
+
+        # Neither side has a payload: nothing a rebuild could see changed.
+        self.holder.apply_named_effect(effects.STUNNED, duration=10, on_active="replace")
+        self.assertEqual(self.holder.hook_calls, [])
+
+        # New payloads: the hook sees them already in the store.
+        self.holder.apply_named_effect(
+            effects.STUNNED, duration=10, on_active="replace",
+            effects=[{"type": "size_shift", "value": 2}],
+        )
+        self.assertEqual(len(self.holder.hook_calls), 1)
+        self.assertEqual(
+            self.holder.hook_calls[0]["stunned"]["effects"],
+            [{"type": "size_shift", "value": 2}],
+        )
+
+        # Old payloads going: the hook runs too.
+        self.holder.apply_named_effect(effects.STUNNED, duration=10, on_active="replace")
+        self.assertEqual(len(self.holder.hook_calls), 2)
+        self.assertEqual(self.holder.hook_calls[1]["stunned"]["effects"], [])
+
+        # Reset and extend move the clock only.
+        self.holder.apply_named_effect(
+            effects.STUNNED, duration=10, on_active="replace",
+            effects=[{"type": "size_shift", "value": 2}],
+        )
+        self.holder.hook_calls.clear()
+        for mode in ("reset", "extend"):
+            self.holder.apply_named_effect(effects.STUNNED, duration=10, on_active=mode)
+        self.assertEqual(self.holder.hook_calls, [])
+
+    def test_ef_44_a_raising_hook_unwinds_the_replace(self):
+        """EF-44"""
+        effects = self._effects()
+        holder = self._raising_holder()
+        # No payload, so the raising hook is not reached on the way in.
+        holder.apply_named_effect(effects.INVISIBLE, duration=60, extras={"strength": 1})
+        before = dict(holder.get_named_effect("invisible"))
+
+        with self.assertRaises(RuntimeError):
+            holder.apply_named_effect(
+                effects.INVISIBLE, duration=300, on_active="replace",
+                effects=[{"type": "size_shift", "value": 2}],
+                extras={"strength": 9},
+            )
+
+        self.assertEqual(holder.get_named_effect("invisible"), before)
+        remaining = holder.get_effect_remaining_seconds("invisible")
+        self.assertIsNotNone(remaining)
+        self.assertLessEqual(remaining, 60)
 
     # ── payload validation ─────────────────────────────────────────── #
 

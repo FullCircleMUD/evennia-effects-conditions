@@ -189,10 +189,12 @@ otherwise:
 character.apply_named_effect(effect, duration=60, on_active="reset")    # back to a full 60
 character.apply_named_effect(effect, duration=60, on_active="extend",   # add 60 to what is left,
                              max_duration=180)                          # never past 180
+character.apply_named_effect(effect, duration=60, on_active="replace",  # back to a full 60,
+                             effects=[new_payload])                     # carrying new_payload
 ```
 
-Neither delivers start messages or fires `on_apply` — the effect never stopped, so it never
-started again.
+None of them delivers start messages or fires `on_apply` — the effect never stopped, so it never
+started again. `replace` runs `at_effects_changed()` when the payloads it swaps in or out exist.
 
 ## Required settings
 

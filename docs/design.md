@@ -156,15 +156,21 @@ buff lapses.
 takes an optional `max_duration`, because unbounded it is a stockpiling exploit rather than a
 mechanic — the library never decides what the ceiling is, only that a caller can set one.
 
-**Neither is an apply.** The effect never stopped, so no start messages are delivered, `on_apply`
-does not fire, and the condition ref is untouched — it was never released. Only the clock moves,
-and `extras` merge so a stronger source updates the DC or the damage it set. Both return True,
-which a caller cannot tell from a fresh apply; a game needing to say "you feel it strengthen"
+`replace` is `reset` that also swaps the record's payloads for the ones being applied, for an effect
+whose strength changes while it runs — a drain that grows a bonus with every cast. The library swaps
+in what it is handed and never reads a value: an effect that accumulates is one whose caller adds to
+the old payload before passing it. Because the payloads change, `at_effects_changed()` runs when
+either side carries one, and a raising hook puts the record back as it was.
+
+**None of the three is an apply.** The effect never stopped, so no start messages are delivered,
+`on_apply` does not fire, and the condition ref is untouched — it was never released. The clock
+moves, and `extras` merge so a stronger source updates the DC or the damage it set. All three return
+True, which a caller cannot tell from a fresh apply; a game needing to say "you feel it strengthen"
 rather than "you feel it take hold" checks `has_effect()` first.
 
-Against a permanent record, whose remaining duration is `None`: `reset` gives it the applied
-duration, `extend` leaves it permanent. Applying `duration=None` with `reset` makes a timed record
-permanent and stops its timer.
+Against a permanent record, whose remaining duration is `None`: `reset` and `replace` give it the
+applied duration, `extend` leaves it permanent. Applying `duration=None` with `reset` or `replace`
+makes a timed record permanent and stops its timer.
 
 ### Two clocks and a blank, chosen per record
 
@@ -251,7 +257,7 @@ truthy answer refusing it; `on_apply(target, source, duration)` after a successf
 `on_remove(target, record)` after a removal; and `on_tick` above. What they do is entirely the
 consumer's; the library only guarantees when they fire.
 
-`on_pre_apply_new` judges new applications only, not a reset or extend of an active record. A hook
+`on_pre_apply_new` judges new applications only, not a reset, extend or replace of an active record. A hook
 for readjustments is a separate field if one is ever needed.
 
 ## The record

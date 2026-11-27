@@ -71,12 +71,16 @@ UNSET = object()
 #: EXTEND  the applied duration is added to what remains, up to an optional
 #:         ceiling. Unbounded, stacking is a stockpiling exploit rather than a
 #:         mechanic, so a caller wanting it usually wants a cap too.
+#: REPLACE RESET, and the record's payloads become the ones being applied —
+#:         for an effect whose strength changes while it runs. What the new
+#:         payloads are is the caller's to work out.
 REFUSE = "refuse"
 RESET = "reset"
 EXTEND = "extend"
+REPLACE = "replace"
 
-#: The three, for validation and for naming them in a refusal.
-ON_ACTIVE_CHOICES = (REFUSE, RESET, EXTEND)
+#: The four, for validation and for naming them in a refusal.
+ON_ACTIVE_CHOICES = (REFUSE, RESET, EXTEND, REPLACE)
 
 #: The spec fields that hold message text, audited as str-or-None. An empty
 #: string is legal — it means deliberately silent (docs/design.md § Messages).
